@@ -30,7 +30,8 @@ export function SanitizerApp() {
           <span className="hero-badge sanitizer-badge">AI-Free</span>
         </div>
         <div className="hero-text">
-          <h2 className="hero-title">Sample Sanitizer <span className="build-number">v{APP_VERSION} · build {BUILD_NUMBER}</span></h2>
+          <h2 className="hero-title">Sample Sanitizer</h2>
+          <p className="sanitizer-build">v{APP_VERSION} · build {BUILD_NUMBER}</p>
           <p className="hero-subtitle">Turn a real log sample into a shareable, de-identified one — entirely on-box, no AI.</p>
         </div>
         <div className="hero-disclaimer">

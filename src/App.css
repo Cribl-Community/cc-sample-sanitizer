@@ -79,6 +79,13 @@ body {
   margin-bottom: 4px;
 }
 
+.sanitizer-build {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
 .hero-subtitle {
   font-size: 13px;
   color: #595959;

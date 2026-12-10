@@ -110,6 +110,8 @@ Licensed under Apache-2.0 — see `LICENSE`.
 
 ## Release notes
 
+- **1.0.279**
+  - **A round app logo**, matching 360 Workbench and the Pipeline Visualizer.
 - **1.0.278**
   - **An app logo.** The Sample Sanitizer now shows its own logo in Cribl.
   - **The final check is fast on macOS.** The check for replaced values still in the output no longer stalls for about 10 seconds.
