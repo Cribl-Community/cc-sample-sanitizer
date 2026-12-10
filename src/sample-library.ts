@@ -22,6 +22,7 @@
  */
 
 import { assessSampleUsable, splitNonEvents } from './sample-gate';
+import { CLEAN_NAME_RENAME_EXPR } from './clean-name-expr';
 import {
   canonicalizeSourcetype,
   getParserFieldNames,
@@ -313,7 +314,7 @@ interface EmulationResult {
  * so a later `regex_extract` reading `source: 'message'` sees what an earlier one
  * captured — the f5_bigip parser depends on exactly that chaining.
  */
-function emulateParse(fns: PipelineFunction[], rawLine: string): EmulationResult {
+export function emulateParse(fns: PipelineFunction[], rawLine: string): EmulationResult {
   const event: Record<string, unknown> = { _raw: rawLine };
   const fields = new Set<string>();
   let emulatable = false, partial = false;
@@ -345,7 +346,40 @@ function emulateParse(fns: PipelineFunction[], rawLine: string): EmulationResult
       const rawSrc = event[srcName === '__delim_src' && !(srcName in event) ? '_raw' : srcName];
       const src = srcName === '__delim_src' && typeof rawSrc === 'string' ? rawSrc.trim().replace(/ {2,}/g, ' ') : rawSrc;
       if (typeof src !== 'string') { if (type) partial = true; continue; }
-      if (type === 'json') {
+      const dstName = typeof conf.dstField === 'string' ? conf.dstField : '';
+      const inPlace = !!dstName && dstName === conf.srcField && (type === 'json' || type === 'kvp');
+      if (inPlace) {
+        emulatable = true;
+        let obj: unknown;
+        if (type === 'json') {
+          try { obj = JSON.parse(src); } catch { obj = undefined; }
+        } else {
+          const delim = String(conf.delimChar || ' ');
+          const quote = String(conf.quoteChar || '"');
+          const q = quote.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const d = delim.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const re = new RegExp(`([\\w.\\-]+)=(${q}(?:\\\\.|[^${q}\\\\])*${q}|[^${d}]*)`, 'g');
+          const o: Record<string, unknown> = {};
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(src)) !== null) {
+            if (!m[1]) continue;
+            let k = m[1], v = m[2];
+            if (v.length >= 2 && v.startsWith(quote) && v.endsWith(quote)) v = v.slice(1, -1).replace(/\\(["\\])/g, '$1');
+            if (conf.cleanFields === true) k = (/^[0-9]/.test(k) ? '_' : '') + k.replace(/[^A-Za-z0-9_$]/g, '_');
+            o[k] = v;
+          }
+          obj = Object.keys(o).length ? o : undefined;
+        }
+        if (obj && typeof obj === 'object') {
+          event[dstName] = obj;
+          fields.add(dstName);
+          for (const p of jsonLeafPaths(obj)) {
+            const v = jsonLeafValue(obj, p);
+            event[`${dstName}.${p}`] = v === undefined ? true : v;
+            fields.add(`${dstName}.${p}`);
+          }
+        }
+      } else if (type === 'json') {
         emulatable = true;
         try {
           const parsed = JSON.parse(src);
@@ -364,11 +398,15 @@ function emulateParse(fns: PipelineFunction[], rawLine: string): EmulationResult
         const quote = String(conf.quoteChar || '"');
         const q = quote.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const d = delim.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const re = new RegExp(`([\\w.\\-]+)=(${q}[^${q}]*${q}|[^${d}]*)`, 'g');
+        const re = new RegExp(`([\\w.\\-]+)=(${q}(?:\\\\.|[^${q}\\\\])*${q}|[^${d}]*)`, 'g');
         let m: RegExpExecArray | null;
         while ((m = re.exec(src)) !== null) {
           if (!m[1]) continue;
           event[m[1]] = m[2];
+          // A quoted value keeps its quotes (as before) unless it carries escapes; then it is unescaped.
+          if (m[2].length >= 2 && m[2].startsWith(quote) && m[2].endsWith(quote) && m[2].includes('\\')) {
+            event[m[1]] = m[2].slice(1, -1).replace(/\\(["\\])/g, '$1');
+          }
           if (!m[1].startsWith('__')) fields.add(m[1]);
         }
       } else if (type === 'csv' || type === 'delim') {
@@ -394,6 +432,7 @@ function emulateParse(fns: PipelineFunction[], rawLine: string): EmulationResult
       // it derives values from fields already counted, so skipping it can only
       // undercount — never invent a field the parser doesn't produce.
       const add = Array.isArray(conf.add) ? (conf.add as { name?: unknown; value?: unknown }[]) : [];
+      const removeList = Array.isArray(conf.remove) ? (conf.remove as unknown[]).map(String) : [];
       for (const entry of add) {
         const name = String(entry?.name || '');
         const expr = String(entry?.value ?? '').trim();
@@ -408,6 +447,36 @@ function emulateParse(fns: PipelineFunction[], rawLine: string): EmulationResult
         if (v === undefined) continue;
         event[name] = v;
         if (!name.startsWith('__')) fields.add(name);
+      }
+      for (const r of removeList) {
+        if (r === '_raw' || r.includes('*')) continue;
+        delete event[r];
+        fields.delete(r);
+      }
+    } else if (fn.id === 'rename') {
+      const pairs = Array.isArray(conf.rename) ? (conf.rename as { currentName?: unknown; newName?: unknown }[]) : [];
+      for (const p of pairs) {
+        const from = String(p?.currentName || ''), to = String(p?.newName || '');
+        if (!from || !to || !(from in event)) continue;
+        event[to] = event[from]; delete event[from];
+        if (fields.delete(from) && !to.startsWith('__')) fields.add(to);
+      }
+      if (conf.renameExpr === CLEAN_NAME_RENAME_EXPR) {
+        const clean = (name: string) => (/^[0-9]/.test(name) ? '_' : '') + name.replace(/[^A-Za-z0-9_$]/g, '_');
+        const bases = Array.isArray(conf.baseFields) ? (conf.baseFields as unknown[]).map(String).filter(Boolean) : [];
+        const targets: Record<string, unknown>[] = [];
+        if (bases.length) {
+          for (const b of bases) { const o = event[b]; if (o && typeof o === 'object' && !Array.isArray(o)) targets.push(o as Record<string, unknown>); }
+        } else targets.push(event);
+        for (const t of targets) {
+          for (const k of Object.keys(t)) {
+            if (t === event && (k === '_raw' || k.startsWith('__'))) continue;
+            const nk = clean(k);
+            if (nk === k) continue;
+            t[nk] = t[k]; delete t[k];
+            if (t === event && fields.delete(k)) fields.add(nk);
+          }
+        }
       }
     } else if (fn.id === 'lookup' || fn.id === 'code') {
       // The real parser extracts through these; we can't. Whatever we measure is

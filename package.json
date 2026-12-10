@@ -1,7 +1,7 @@
 {
   "name": "cc-sample-sanitizer",
   "private": true,
-  "version": "1.0.277",
+  "version": "1.0.278",
   "buildNumber": 778,
   "type": "module",
   "scripts": {
@@ -27,7 +27,7 @@
     "vite": "^8.1.1"
   },
   "displayName": "Sample Sanitizer",
-  "description": "Turn a real log sample into a shareable, de-identified sample — entirely on-box, with no AI. Select a file (or paste / pull worker-group events), review the detected identifiers, sanitise, then download or save to a shared per-worker-group sanitised-sample library. Built from the same sanitise engine as the Cribl Pack Generator.",
+  "description": "Turn a real log sample into a shareable, de-identified sample — entirely on-box, with no AI. Select a file (or paste / pull worker-group events), review the detected identifiers, sanitise, then download or save to a shared per-worker-group sanitised-sample library. Built from the same sanitise engine as 360 Workbench.",
   "author": "Wilfred van der Linde - wlinde@cribl.io",
   "license": "Apache-2.0",
   "cribl": {

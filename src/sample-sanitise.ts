@@ -2643,6 +2643,44 @@ export function proveIdentityCoverage(
   return { total, replaced, remaining, blind: readable === 0, ok: readable > 0 && remaining.length === 0 };
 }
 
+/**
+ * `text` with every occurrence of `literals` overwritten by same-length `\u0000` filler. Matches
+ * exactly like `text.replace(/lit1|lit2|…/g, …)` with the literals longest first: scan left to
+ * right, take the longest literal that starts at each position, continue after it.
+ *
+ * Not done with that regex because V8 compiles a 10,000-way alternation to native code on its
+ * first long input, and on macOS arm64 that alone took ~9.5 s for a 2,000-event sample
+ * (`--regexp-interpret-all` ran the same scan in 0.2 s). Aliases come in few distinct lengths,
+ * so one Set lookup per length per position is cheap and linear in the text.
+ */
+export function blankLiterals(text: string, literals: string[]): string {
+  const byLength = new Map<number, Set<string>>();
+  const starts = new Set<string>();
+  for (const s of literals) {
+    if (!s) continue;
+    let set = byLength.get(s.length);
+    if (!set) byLength.set(s.length, set = new Set());
+    set.add(s);
+    starts.add(s[0]);
+  }
+  if (!byLength.size) return text;
+  const lengths = [...byLength.keys()].sort((a, b) => b - a);
+  let out = '', last = 0, p = 0;
+  while (p < text.length) {
+    let hit = 0;
+    if (starts.has(text[p])) {
+      for (const len of lengths) {
+        if (p + len <= text.length && byLength.get(len)!.has(text.slice(p, p + len))) { hit = len; break; }
+      }
+    }
+    if (!hit) { p++; continue; }
+    out += text.slice(last, p) + '\u0000'.repeat(hit);
+    p += hit;
+    last = p;
+  }
+  return out + text.slice(last);
+}
+
 /** One enabled original that still appears in the sanitised text. */
 export interface ResidualHit {
   kind: IdentityKind;
@@ -2672,9 +2710,7 @@ export function findResidualOriginals(text: string, entries: SanitiseEntry[], li
   if (!live.length) return [];
   // Blank every alias to same-length filler so offsets (and so line numbers and JSON key spans)
   // still line up with `text`, but no original can be found inside an inserted alias.
-  const aliases = [...new Set(live.map(e => e.alias))].sort((a, b) => b.length - a.length);
-  const aliasRe = new RegExp(aliases.map(escapeRe).join('|'), 'g');
-  const searchable = text.replace(aliasRe, hit => '\u0000'.repeat(hit.length));
+  const searchable = blankLiterals(text, live.map(e => e.alias));
   const lineStarts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
   const lineOf = (offset: number) => {

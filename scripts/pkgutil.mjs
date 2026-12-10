@@ -5,6 +5,7 @@ import {
   cp,
   writeFile,
   readFile,
+  stat,
   access,
 } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
@@ -53,6 +54,38 @@ async function pathExists(filePath) {
   }
 }
 
+/** The App logo, packed at default/logo.png: the only path the Leader reads (@cribl/apps 1.4.0). */
+export const LOGO_PATH = join(__dirname, '..', 'branding', 'sanitizer-logo.png');
+/** The Leader's App logo limits (@cribl/apps 1.4.0 lib/package/pkgutil.js, from AppLogo.ts). */
+export const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+export const MAX_LOGO_DIMENSION = 350;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/**
+ * Check an App logo the way the Leader checks it on install: a regular file of at most
+ * MAX_LOGO_BYTES, a PNG signature, an IHDR first chunk, and a width and height of 1..350.
+ */
+export async function assertValidLogo(logoPath) {
+  const info = await stat(logoPath).catch(() => null);
+  if (!info || !info.isFile()) throw new Error(`App logo ${logoPath} is not a file.`);
+  if (info.size > MAX_LOGO_BYTES) throw new Error(`App logo is ${info.size} bytes, over the ${MAX_LOGO_BYTES}-byte (2 MiB) limit.`);
+  const head = (await readFile(logoPath)).subarray(0, 33);
+  if (head.length < 33) throw new Error(`App logo is ${head.length} bytes, too short for a PNG header.`);
+  if (!head.subarray(0, 8).equals(PNG_SIGNATURE)) throw new Error('App logo is not a PNG file: the Leader accepts PNG only.');
+  if (head.readUInt32BE(8) !== 13 || head.toString('latin1', 12, 16) !== 'IHDR') throw new Error('App logo has a malformed PNG header: its first chunk must be a 13-byte IHDR.');
+  const w = head.readUInt32BE(16);
+  const h = head.readUInt32BE(20);
+  if (!w || !h) throw new Error(`App logo is ${w}x${h} pixels; width and height must be at least 1.`);
+  if (w > MAX_LOGO_DIMENSION || h > MAX_LOGO_DIMENSION) throw new Error(`App logo is ${w}x${h} pixels, over the ${MAX_LOGO_DIMENSION}x${MAX_LOGO_DIMENSION} limit.`);
+}
+
+/** Copy the logo to <defaultDir>/logo.png when the repo has one (checked first). */
+async function packLogo(defaultDir) {
+  if (!(await pathExists(LOGO_PATH))) return;
+  await assertValidLogo(LOGO_PATH);
+  await cp(LOGO_PATH, join(defaultDir, 'logo.png'), { dereference: true });
+}
+
 /**
  * Materialize the Cribl pack layout at the repo root for Git-based installs.
  * Copies dist/ → static/, config files → default/, and writes a minimal package.json.
@@ -85,6 +118,8 @@ export async function prepareGitPackLayout(_versionOverride = undefined) {
   if (await pathExists(policiesPath)) {
     await cp(policiesPath, join(defaultDir, 'policies.yml'));
   }
+
+  await packLogo(defaultDir);
 }
 
 /**
@@ -125,6 +160,8 @@ export async function createAppPack(dev = false) {
   if (await pathExists(readmePath)) {
     await cp(readmePath, join(buildDir, 'README.md'));
   }
+
+  await packLogo(join(buildDir, 'default'));
 
   const rootPackageJson = JSON.parse(
     await readFile(join(rootDir, 'package.json'), 'utf8')

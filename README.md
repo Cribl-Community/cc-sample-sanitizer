@@ -38,7 +38,7 @@ First run: open the app, choose **Paste events**, paste a few log lines, and pre
 
 ## Privacy note
 
-Sanitisation is best-effort de-identification driven by pattern detection. Always review the highlighted identifiers — and the sanitised output — before sharing externally. The app is built from the same sanitise engine as the Cribl Pack Generator.
+Sanitisation is best-effort de-identification driven by pattern detection. Always review the highlighted identifiers — and the sanitised output — before sharing externally. The app is built from the same sanitise engine as 360 Workbench.
 
 ## Installation
 
@@ -82,7 +82,7 @@ External hosts: none. The app declares no proxies.
 
 ## Contributing
 
-Issues and pull requests are welcome in this repository. It is generated from the Cribl Pack Generator's development repository, so a maintainer ports an accepted change there and it ships in the next release. See [CONTRIBUTING.md](CONTRIBUTING.md). `npm test` runs the bundled tests, including the ones that keep the sanitise engine AI-free.
+Issues and pull requests are welcome in this repository. It is generated from the 360 Workbench development repository, so a maintainer ports an accepted change there and it ships in the next release. See [CONTRIBUTING.md](CONTRIBUTING.md). `npm test` runs the bundled tests, including the ones that keep the sanitise engine AI-free.
 
 ## Support
 
@@ -110,18 +110,21 @@ Licensed under Apache-2.0 — see `LICENSE`.
 
 ## Release notes
 
+- **1.0.278**
+  - **An app logo.** The Sample Sanitizer now shows its own logo in Cribl.
+  - **The final check is fast on macOS.** The check for replaced values still in the output no longer stalls for about 10 seconds.
 - **1.0.276**
   - **Certificate names are sanitised part by part.** `CN\=gw01,O\=acme` (Check Point `originsicname`, TLS subjects) is offered as its gateway and organisation names, also where a name starts another token (`layer_name=gw01-simplified`), and the labels and escaping stay.
   - **The Source step shows the detected sourcetype** with its confidence and why, and **CEF events exported as JSON** (`{"_raw":"CEF:0|…"}`) are recognised offline.
   - **The parser check is honest.** A JSON export is judged by its `_raw`, and the save step shows a tick only when the check passes. A failure the original sample shares says so.
-  - **No Pack Generator settings code ships any more**, so the bundle has no AI provider tables.
+  - **No 360 Workbench settings code ships any more**, so the bundle has no AI provider tables.
   - **A final check on the output**: any value you chose to replace that is still in the text blocks the upload or download and is listed by line.
   - **Values next to punctuation are replaced**: an IP or email ending a sentence, both ends of an IP range, case variants of host and user names, URL-encoded emails (`jsmith%40acme.com`) and 59 more top-level domains (`.au`, `.ch`, …).
   - **Email, IP and MAC addresses as JSON keys are replaced**; other keys are still kept.
   - **Upload asks before replacing** a worker-group sample with the same name. The policy no longer includes delete.
   - **Large files**: over 10 MB is refused up front; over 1 MB can be downloaded but not uploaded.
   - **The evidence no longer contains the file name.**
-- **1.0.x** — the sanitiser's stable feature set, published from the Cribl Pack Generator monorepo.
+- **1.0.x** — the sanitiser's stable feature set, published from the 360 Workbench monorepo.
   - **Structure errors say where and why.** When sanitising would change the sample's
     structure, the message now names the first line it happens on, what changes there
     (`the field "user.email" would become "user.x"`, or the text before and after), and the

@@ -6,6 +6,15 @@
 export const INTERNAL_AI = false;
 
 /**
+ * 360 Workbench Lite: a build for Cribl plans without app proxies (free plans refuse to install
+ * an app that declares any). It ships no config/proxies.yml, so nothing outside Cribl is
+ * reachable: Goatpedia, the shared golden pool, the samples pool, the Marketplace update check
+ * and logo search are off. False here and in every community build; only
+ * scripts/package-lite.mjs flips it, and that build never goes to the community repository.
+ */
+export const LITE = false;
+
+/**
  * Whether this build ships the development server's `/api/pack-generator/*` handlers (the
  * scripts/*.mjs routes Vite serves in standalone mode). True in the development repository and
  * in the Pack Generator's community copy, which ships them. The Sample Sanitizer's community

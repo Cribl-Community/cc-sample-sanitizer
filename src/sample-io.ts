@@ -21,6 +21,7 @@
 import { DEV_BACKEND, devServerFetch, INTERNAL_AI } from './build-flavor';
 import { getRunMode, type RunMode } from './run-mode';
 import { sampleIoSettings } from './sample-io-settings';
+import { withoutDestinationTestEvents } from './sample-provenance';
 import type { SanitisedSampleDoc, SanitisedSampleIndexRow } from './sanitised-sample-store';
 import { parseSanitisedSampleDoc, sanitisedSampleIndexRow } from './sanitised-sample-store';
 import {
@@ -94,7 +95,7 @@ export async function fetchWithDeadline(
 // the standard one. Matched as substrings of the request path.
 const SLOW_PROXY_ENDPOINTS = [
   'ai-validate', 'ai-samples', 'ai-mapping', 'ai-parse', 'ai-advise',
-  'schematizer', 'hybrid-samples', 'fetch-public-samples',
+  'schematizer',
   'repair-pipeline', 'repair-quality', 'pre-deploy-validate', 'validate-pipeline',
   'deploy', 'commit-deploy',
 ];
@@ -453,7 +454,9 @@ async function listPackSamples(group: string, packId: string): Promise<{ id: str
 
 export async function downloadPackSample(workerGroup: string, packId: string, sampleId: string): Promise<{ events: string[]; count: number }> {
   const content = await criblFetch<any[]>(`/m/${workerGroup}/p/${packId}/system/samples/${encodeURIComponent(sampleId)}/content`);
-  const events = (Array.isArray(content) ? content : []).map((evt: any) => {
+  // A pack sample may carry a custom parser's test cases, marked destination_test
+  // (src/sample-provenance.ts). Read back as a sample, they are not the source's lines.
+  const events = withoutDestinationTestEvents(Array.isArray(content) ? content : []).map((evt: any) => {
     if (evt?._raw != null) return String(evt._raw);
     const { __criblEventType, __ctrlFields, __final, __cloneCount, ...fields } = evt || {};
     return JSON.stringify(fields);
@@ -1019,4 +1022,50 @@ export async function deleteSanitisedLibrarySample(gid: string, key: string): Pr
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Failed to delete from the shared library.' };
   }
+}
+
+// ---- Sample text normalisation (pure) ---------------------------------------
+// Shared by the wizard's file reader / drop zone and the demo's own-sample popup.
+
+/** A JSON array of events becomes one line per event (`_raw`, a plain string, or the event as JSON). Anything else comes back unchanged. */
+export function unwrapJsonArraySample(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('[')) return text;
+  try {
+    const arr = JSON.parse(trimmed);
+    if (Array.isArray(arr) && arr.length > 0) {
+      return arr.map((evt: any) => {
+        if (typeof evt === 'string') return evt;
+        if (evt && evt._raw) return evt._raw;
+        return JSON.stringify(evt);
+      }).join('\n');
+    }
+  } catch { /* not a valid JSON array, use as-is */ }
+  return text;
+}
+
+/**
+ * Re-break Windows Event Log XML that was split on newlines instead of `<Event` boundaries
+ * (newlines inside ScriptBlockText). Anything that doesn't look broken comes back unchanged.
+ */
+export function repairXmlEventBreaking(content: string): string {
+  if (!content.includes('<Event')) return content;
+  const lines = content.split('\n');
+  const eventStarts = lines.filter(l => /^\s*<Event[\s>]/.test(l)).length;
+  if (eventStarts < 2 || eventStarts >= lines.length * 0.5) return content;
+  const concatenated = lines.join('');
+  const events = concatenated.split(/(?=<Event[\s>])/).filter(e => e.trim());
+  if (events.length >= eventStarts) return events.join('\n');
+  return content;
+}
+
+/** The user-facing notice for an XML repair, or '' when `after` is `before`. */
+export function xmlRepairNotice(before: string, after: string): string {
+  if (before === after) return '';
+  return `XML event boundaries repaired: ${before.split('\n').length} line fragments reassembled into ${after.split('\n').length} complete events.`;
+}
+
+/** File / drop normalisation: a JSON array becomes one `_raw` per event, then XML events are re-broken on `<Event`. */
+export function normalizeSampleText(text: string): string {
+  return repairXmlEventBreaking(unwrapJsonArraySample(text));
 }

@@ -65,25 +65,56 @@ const FORMAT_DETAIL: Record<SampleFormatId, string> = {
  * with optional RFC5424 version digit, then a BSD (`Apr 17 [2020 ]14:08:08` —
  * Cisco ASA emits the 4-token form) or ISO-8601 timestamp.
  */
-const SYSLOG_HEAD =
+export const SYSLOG_HEAD =
   /^(?:\d{2,6}\s+)?(?:<\d{1,3}>\s*\d?\s*)?(?:[A-Z][a-z]{2}\s+\d{1,2}\s+(?:\d{4}\s+)?\d\d:\d\d:\d\d|\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)/;
+
+/**
+ * The JSON object that starts at the first `{` of a line, found by matching
+ * braces (string-aware), NOT by slicing to the last `}`: a trailer like
+ * `{…} StormMetadata{k="v", …}` made that slice invalid JSON, and the trailer's
+ * `k="v"` pairs then classified a syslog-framed JSON event as key=value.
+ * `prefix`/`suffix` are the text around it, untrimmed. null when the first
+ * `{` does not open a JSON object.
+ */
+export function findEmbeddedJsonObject(line: string): { start: number; end: number; value: Record<string, unknown>; prefix: string; suffix: string } | null {
+  const start = line.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  for (let i = start; i < line.length; i++) {
+    const ch = line[i];
+    if (inStr) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) {
+      try {
+        const value: unknown = JSON.parse(line.slice(start, i + 1));
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+        return { start, end: i + 1, value: value as Record<string, unknown>, prefix: line.slice(0, start), suffix: line.slice(i + 1) };
+      } catch { return null; }
+    }
+  }
+  return null;
+}
 
 /** A JSON object carried inside another envelope (syslog-framed Corelight/Zeek, …). */
 function embeddedJson(line: string): boolean {
-  const start = line.indexOf('{');
-  const end = line.lastIndexOf('}');
-  if (start < 1 || end < start) return false;
-  const body = line.slice(start, end + 1);
-  // Only call it JSON when the object IS the event, not a brace in a message.
-  if (body.length < line.length * 0.6) return false;
-  try {
-    const parsed: unknown = JSON.parse(body);
-    return !!parsed && typeof parsed === 'object' && Object.keys(parsed as object).length >= 3;
-  } catch { return false; }
+  const found = findEmbeddedJsonObject(line);
+  if (!found || found.start < 1) return false;
+  // Only call it JSON when the object IS the event, not a brace in a message:
+  // most of the line, or a substantial share when the object is a real record
+  // (a syslog frame + a `Name{k="v", …}` trailer can be half a short line).
+  const share = (found.end - found.start) / line.length;
+  const keys = Object.keys(found.value).length;
+  return keys >= 3 && (share >= 0.6 || (keys >= 5 && share >= 0.4));
 }
 
 /** Classify ONE line. Order matters: the specific envelopes must win over kvp. */
-function classifyLine(line: string): { id: SampleFormatId; wrapped?: boolean } {
+export function classifyLine(line: string): { id: SampleFormatId; wrapped?: boolean } {
   const l = line.trim();
   if (!l) return { id: 'empty' };
   if (/(?:^|\s)LEEF:\s*\d(?:\.\d)?\|/.test(l)) return { id: 'leef' };
